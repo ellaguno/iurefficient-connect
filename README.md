@@ -12,6 +12,7 @@ any UI: each app puts its own screens on top.
 | Module | What it does | Credential |
 | --- | --- | --- |
 | `account` | Normalizes the domain (`2.ds.iurefficient.com` → `https://2.ds.iurefficient.com/`) and identifies the user | — |
+| `registry` | **Several instances at once**: the computer's account list (`<config>/iurefficient/cuentas.json`: instance, email, alias, color), which one is the default (written to `cuenta-activa.json` for apps older than 0.11, migrating both ways) and `EntityRef`, the `{instance, kind, id}` reference passed between apps (no `instance` = the default) | — |
 | `secrets` | Stores and reads credentials in the system keyring, **shared between the apps** (Secret Service, macOS Keychain, Windows Credential Manager) | — |
 | `webdav` | Document tree: list folders with permissions, upload (with progress, retrying as `.txt` if the instance rejects `.srt`/`.vtt`), download | app password `iurdav_…` |
 | `mcp` | Read-only MCP server: `listar_proyectos`, `buscar_en_expedientes`, `detalle_proyecto`, … | token `iurmcp_…` |
@@ -25,6 +26,16 @@ any UI: each app puts its own screens on top.
 | `apps` | Catalog of the desktop apps: detects which are installed (Linux, Windows, macOS), launches them with arguments ("Open with iureditor") and checks their latest version | — |
 
 ## Usage
+
+```rust
+use iurefficient_connect::{registry, EntityRef};
+
+registry::add(&acc, "MyApp")?;                        // on sign-in; the first one becomes the default
+for e in registry::accounts() { /* e.label(), e.color, e.account()? */ }
+registry::set_default(&other)?;                       // also rewrites cuenta-activa.json
+let case = EntityRef::new(&acc, "case", "241");       // {"instance":"2.ds…","kind":"case","id":"241"}
+let with = case.account();                            // the registered account for that instance
+```
 
 ```rust
 use iurefficient_connect::{Account, webdav::WebDav, user_agent};

@@ -27,15 +27,7 @@ impl Account {
                 "Indica el dominio de tu instancia (p. ej. 2.ds.iurefficient.com)"
             )));
         }
-        let with_scheme = if d.contains("://") { d.to_string() } else { format!("https://{d}") };
-        let mut base =
-            Url::parse(&with_scheme).map_err(|e| anyhow!(tr!("Invalid domain: {e}", "Dominio no válido: {e}")))?;
-        if base.host_str().is_none() {
-            return Err(anyhow!(lang::pick("Invalid domain", "Dominio no válido")));
-        }
-        base.set_path("/");
-        base.set_query(None);
-        base.set_fragment(None);
+        let base = base_url(d)?;
         let email = email.trim().to_string();
         if email.is_empty() {
             return Err(anyhow!(lang::pick("The user email is missing", "Falta el correo del usuario")));
@@ -43,12 +35,9 @@ impl Account {
         Ok(Self { base, email })
     }
 
-    /// `host[:puerto]`, útil como identificador estable (llavero, perfiles).
+    /// `host[:puerto]`, útil como identificador estable (llavero, perfiles, registro).
     pub fn host(&self) -> String {
-        match self.base.port() {
-            Some(p) => format!("{}:{p}", self.base.host_str().unwrap_or_default()),
-            None => self.base.host_str().unwrap_or_default().to_string(),
-        }
+        host_of(&self.base)
     }
 
     /// Página principal de la instancia, para «Abrir en Iurefficient».
@@ -60,6 +49,39 @@ impl Account {
     pub fn api(&self, path: &str) -> Result<Url> {
         Ok(self.base.join(path.trim_start_matches('/'))?)
     }
+}
+
+/// Raíz de la instancia a partir de lo que escriba el usuario (sin esquema = `https`).
+fn base_url(domain: &str) -> Result<Url> {
+    let d = domain.trim().trim_end_matches('/');
+    let with_scheme = if d.contains("://") { d.to_string() } else { format!("https://{d}") };
+    let mut base =
+        Url::parse(&with_scheme).map_err(|e| anyhow!(tr!("Invalid domain: {e}", "Dominio no válido: {e}")))?;
+    if base.host_str().map_or(true, str::is_empty) {
+        return Err(anyhow!(lang::pick("Invalid domain", "Dominio no válido")));
+    }
+    base.set_path("/");
+    base.set_query(None);
+    base.set_fragment(None);
+    Ok(base)
+}
+
+fn host_of(base: &Url) -> String {
+    match base.port() {
+        Some(p) => format!("{}:{p}", base.host_str().unwrap_or_default()),
+        None => base.host_str().unwrap_or_default().to_string(),
+    }
+}
+
+/// `host[:puerto]` de una instancia escrita como sea (`2.ds.iurefficient.com`,
+/// `https://2.ds.iurefficient.com/webdav/`), igual que [`Account::host`]. Sirve para comparar
+/// la instancia de una referencia con la de una cuenta.
+pub fn normalize_host(domain: &str) -> Result<String> {
+    let d = domain.trim().trim_end_matches('/');
+    if d.is_empty() {
+        return Err(anyhow!(lang::pick("Invalid domain", "Dominio no válido")));
+    }
+    Ok(host_of(&base_url(d)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -97,48 +119,37 @@ pub fn shared_config_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("iurefficient"))
 }
 
-fn active_path() -> Option<PathBuf> {
-    shared_config_dir().map(|d| d.join("cuenta-activa.json"))
-}
+/// Nombre del archivo de la cuenta activa dentro de [`shared_config_dir`].
+pub(crate) const ACTIVE_FILE: &str = "cuenta-activa.json";
 
-/// La cuenta activa, si alguna app la dejó escrita y sigue siendo válida.
+/// La cuenta activa: desde 0.11, la predeterminada del [registro](crate::registry), ya mezclada
+/// con lo que haya escrito una app anterior en `cuenta-activa.json`.
 pub fn active() -> Option<ActiveAccount> {
-    let text = std::fs::read_to_string(active_path()?).ok()?;
-    let a: ActiveAccount = serde_json::from_str(&text).ok()?;
+    let reg = crate::registry::load();
+    let e = reg.default_entry()?;
+    let a = ActiveAccount {
+        domain: e.domain.clone(),
+        email: e.email.clone(),
+        app: e.added_by.clone(),
+        updated_at: reg.updated_at,
+    };
     a.account().ok()?;
     Some(a)
 }
 
-/// Deja `acc` como cuenta activa para las demás apps. Se llama al iniciar sesión.
+/// Registra `acc` y la deja como predeterminada (y como cuenta activa para las apps anteriores
+/// a 0.11). Se llama al iniciar sesión. Una app que maneja varias instancias usa
+/// [`crate::registry::add`], que no cambia la predeterminada.
 pub fn set_active(acc: &Account, app: &str) -> Result<()> {
-    let path = active_path()
-        .ok_or_else(|| anyhow!(lang::pick("no configuration folder", "no hay carpeta de configuración")))?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let updated_at =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let a = ActiveAccount { domain: acc.host(), email: acc.email.clone(), app: app.to_string(), updated_at };
-    std::fs::write(&path, serde_json::to_string_pretty(&a)?)?;
-    Ok(())
+    crate::registry::add(acc, app)?;
+    crate::registry::set_default(acc)
 }
 
-/// Olvida la cuenta activa si es `acc`. Se llama al cerrar sesión: las otras apps
-/// dejan de restaurarla sola.
+/// Se llama al cerrar sesión: si `acc` era la predeterminada, lo pasa a ser otra cuenta
+/// registrada. `acc` sigue en el registro (para volver a entrar sin escribir el dominio); sin su
+/// sesión en el llavero, las demás apps la ven vencida. Para quitarla: [`crate::registry::remove`].
 pub fn clear_active(acc: &Account) -> Result<()> {
-    let Some(path) = active_path() else {
-        return Ok(());
-    };
-    if let Some(a) = active() {
-        if a.domain == acc.host() && a.email == acc.email {
-            match std::fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-    }
-    Ok(())
+    crate::registry::release_default(acc)
 }
 
 #[cfg(test)]
@@ -178,5 +189,14 @@ mod tests {
         assert_eq!(a.api("/api/auth/me").unwrap().as_str(), "http://127.0.0.1:8099/api/auth/me");
         assert!(Account::new("", "a@b.c").is_err());
         assert!(Account::new("x.com", "").is_err());
+    }
+
+    #[test]
+    fn normaliza_host() {
+        assert_eq!(normalize_host("2.ds.iurefficient.com").unwrap(), "2.ds.iurefficient.com");
+        assert_eq!(normalize_host(" https://2.DS.iurefficient.com/webdav/ ").unwrap(), "2.ds.iurefficient.com");
+        assert_eq!(normalize_host("http://127.0.0.1:8099/").unwrap(), "127.0.0.1:8099");
+        assert!(normalize_host("").is_err());
+        assert!(normalize_host("https://exa mple.com").is_err());
     }
 }

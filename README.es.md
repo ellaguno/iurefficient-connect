@@ -12,6 +12,7 @@ Tauri ni de ninguna interfaz: cada app pone su propia pantalla encima.
 | Módulo | Qué hace | Credencial |
 | --- | --- | --- |
 | `account` | Normaliza el dominio (`2.ds.iurefficient.com` → `https://2.ds.iurefficient.com/`) e identifica al usuario | — |
+| `registry` | **Varias instancias a la vez**: la lista de cuentas del equipo (`<config>/iurefficient/cuentas.json`: instancia, correo, alias, color), cuál es la predeterminada (la que se escribe en `cuenta-activa.json` para las apps anteriores a 0.11, con migración en los dos sentidos) y `EntityRef`, la referencia `{instance, kind, id}` que viaja entre apps (sin `instance` = la predeterminada) | — |
 | `secrets` | Guarda y lee credenciales en el llavero del sistema, **compartidas entre las apps** (Secret Service, Llaveros de macOS, Administrador de credenciales de Windows) | — |
 | `webdav` | Árbol de documentos: listar carpetas con permisos, subir (con progreso, reintento como `.txt` si la instancia rechaza `.srt`/`.vtt`), descargar | contraseña de aplicación `iurdav_…` |
 | `mcp` | Servidor MCP de sólo lectura: `listar_proyectos`, `buscar_en_expedientes`, `detalle_proyecto`, … | token `iurmcp_…` |
@@ -25,6 +26,16 @@ Tauri ni de ninguna interfaz: cada app pone su propia pantalla encima.
 | `apps` | Catálogo de las apps de escritorio: detecta cuáles están instaladas (Linux, Windows, macOS), las lanza con argumentos («Abrir con iureditor») y consulta su última versión | — |
 
 ## Uso
+
+```rust
+use iurefficient_connect::{registry, EntityRef};
+
+registry::add(&acc, "MiApp")?;                        // al iniciar sesión; la primera es la predeterminada
+for e in registry::accounts() { /* e.label(), e.color, e.account()? */ }
+registry::set_default(&otra)?;                        // también reescribe cuenta-activa.json
+let caso = EntityRef::new(&acc, "case", "241");       // {"instance":"2.ds…","kind":"case","id":"241"}
+let con_que = caso.account();                         // la cuenta registrada de esa instancia
+```
 
 ```rust
 use iurefficient_connect::{Account, webdav::WebDav, user_agent};
