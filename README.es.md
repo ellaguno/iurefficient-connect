@@ -24,6 +24,7 @@ Tauri ni de ninguna interfaz: cada app pone su propia pantalla encima.
 | `releases` | Aviso de versiones nuevas publicadas en GitHub | — |
 | `lang` | Idioma de la interfaz compartido por las apps: inglés por defecto, español si el sistema está en español; todos los mensajes del conector (y la descripción de las apps en `apps`) salen en ese idioma. Macro `tr!(inglés, español, …)` para los textos de las apps | — |
 | `apps` | Catálogo de las apps de escritorio: detecta cuáles están instaladas (Linux, Windows, macOS), las lanza con argumentos («Abrir con iureditor») y consulta su última versión | — |
+| `paths` | Carpeta de configuración del anfitrión (`host_config_dir`), donde se comparte lo común de la suite: igual que `dirs::config_dir`, salvo dentro de Flatpak, donde devuelve `~/.config` y no la carpeta del sandbox (`~/.var/app/<id>/config`) | — |
 
 ## Uso
 

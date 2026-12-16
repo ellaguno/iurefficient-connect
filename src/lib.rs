@@ -19,6 +19,7 @@
 //! - [`lang`]: idioma de la interfaz (inglés por defecto, español si el sistema lo está).
 //! - [`apps`]: catálogo de las apps de escritorio: detección, lanzamiento y última versión.
 //! - [`agents`]: registrar el servidor MCP local de una app en Claude Desktop y VS Code.
+//! - [`paths`]: carpeta de configuración del anfitrión, también desde Flatpak.
 //!
 //! Sin dependencias de Tauri ni de ninguna interfaz: cada app pone su propia UI encima.
 
@@ -30,6 +31,7 @@ pub mod chat;
 pub mod lang;
 pub mod mcp;
 pub mod mcp_server;
+pub mod paths;
 pub mod pim;
 pub mod registry;
 pub mod releases;

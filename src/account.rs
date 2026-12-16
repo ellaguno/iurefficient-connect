@@ -116,7 +116,7 @@ impl ActiveAccount {
 /// Carpeta de configuración común a las tres apps (`~/.config/iurefficient`,
 /// `~/Library/Application Support/iurefficient`, `%APPDATA%\iurefficient`).
 pub fn shared_config_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("iurefficient"))
+    crate::paths::host_config_dir().map(|d| d.join("iurefficient"))
 }
 
 /// Nombre del archivo de la cuenta activa dentro de [`shared_config_dir`].

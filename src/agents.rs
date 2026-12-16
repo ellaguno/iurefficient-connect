@@ -171,7 +171,7 @@ fn compare(registered: Option<String>) -> (bool, bool) {
 /// de verdad lee; se escriben las dos si existen.
 fn claude_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
-    if let Some(d) = dirs::config_dir().map(|d| d.join("Claude")) {
+    if let Some(d) = crate::paths::host_config_dir().map(|d| d.join("Claude")) {
         if d.is_dir() {
             v.push(d);
         }
@@ -266,7 +266,7 @@ pub fn claude_desktop_disconnect(key: &str) -> Result<()> {
 
 /// Carpeta de datos de usuario de VS Code (estable), si está instalado.
 fn vscode_user_dir() -> Option<PathBuf> {
-    let d = dirs::config_dir()?.join("Code").join("User");
+    let d = crate::paths::host_config_dir()?.join("Code").join("User");
     d.is_dir().then_some(d)
 }
 

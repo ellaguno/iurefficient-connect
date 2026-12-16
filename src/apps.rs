@@ -258,11 +258,11 @@ pub struct DavMount {
 /// Windows `%APPDATA%\Iurefficient\IureDav\config`.
 pub fn iuredav_config_dir() -> Option<PathBuf> {
     if cfg!(target_os = "linux") {
-        dirs::config_dir().map(|d| d.join("iuredav"))
+        crate::paths::host_config_dir().map(|d| d.join("iuredav"))
     } else if cfg!(target_os = "macos") {
-        dirs::config_dir().map(|d| d.join("com.Iurefficient.IureDav"))
+        crate::paths::host_config_dir().map(|d| d.join("com.Iurefficient.IureDav"))
     } else {
-        dirs::config_dir().map(|d| d.join("Iurefficient").join("IureDav").join("config"))
+        crate::paths::host_config_dir().map(|d| d.join("Iurefficient").join("IureDav").join("config"))
     }
 }
 

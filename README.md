@@ -24,6 +24,7 @@ any UI: each app puts its own screens on top.
 | `releases` | Notice of new versions published on GitHub | — |
 | `lang` | UI language shared by the apps: English by default, Spanish when the OS is in Spanish; every connector message (and the app descriptions in `apps`) comes out in that language. `tr!(english, spanish, …)` macro for the apps' own texts | — |
 | `apps` | Catalog of the desktop apps: detects which are installed (Linux, Windows, macOS), launches them with arguments ("Open with iureditor") and checks their latest version | — |
+| `paths` | The host's configuration folder (`host_config_dir`), where the suite shares what is common: same as `dirs::config_dir`, except inside Flatpak, where it returns `~/.config` instead of the sandbox folder (`~/.var/app/<id>/config`) | — |
 
 ## Usage
 
