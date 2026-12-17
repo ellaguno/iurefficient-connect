@@ -1002,6 +1002,136 @@ pub async fn ticket_attach_document(sess: &Session, id: &str, document_id: &str,
 }
 
 // ---------------------------------------------------------------------------
+// Base de conocimiento de tickets: «Soluciones sugeridas» y respuestas predefinidas
+// ---------------------------------------------------------------------------
+
+/// Ticket resuelto parecido y cómo se resolvió (nunca notas internas: la instancia solo
+/// manda comentarios públicos de agentes, más el workaround/causa raíz si es un problema).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TicketSuggestion {
+    pub ticket_id: String,
+    pub ticket_number: String,
+    pub title: String,
+    pub status: String,
+    /// 0–1 (coseno de embeddings o TF-IDF, según el modo de la instancia).
+    pub similarity: f64,
+    pub resolved_at: Option<String>,
+    pub resolved_by: Option<String>,
+    /// La solución lista para leer o copiar.
+    pub solution: String,
+    /// Veces que otros agentes ya la usaron.
+    pub use_count: u32,
+}
+
+/// Respuesta de «Soluciones sugeridas».
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TicketSuggestions {
+    /// `embeddings` o `lexical`.
+    pub mode: String,
+    pub items: Vec<TicketSuggestion>,
+    /// La instancia las tiene apagadas (no es un error: no hay nada que ofrecer).
+    pub disabled: bool,
+}
+
+/// Respuesta predefinida de la mesa de ayuda.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResponseTemplate {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+}
+
+fn suggestions_from(v: &Value) -> TicketSuggestions {
+    TicketSuggestions {
+        mode: s(v, "mode"),
+        items: list(v, "suggestions", |x| TicketSuggestion {
+            ticket_id: id_of(x, "ticket_id").unwrap_or_default(),
+            ticket_number: s(x, "ticket_number"),
+            title: s(x, "title"),
+            status: s(x, "status"),
+            similarity: x.get("similarity").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0),
+            resolved_at: opt(x, "resolved_at"),
+            resolved_by: opt(x, "resolved_by"),
+            solution: match x.get("solution") {
+                Some(Value::String(t)) => t.clone(),
+                Some(o) => s(o, "text"),
+                None => String::new(),
+            },
+            use_count: x.get("use_count").and_then(Value::as_u64).map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+        })
+        .into_iter()
+        .filter(|t| !t.ticket_id.is_empty())
+        .collect(),
+        disabled: false,
+    }
+}
+
+/// `404 {"error": "kb_disabled"}` → sugerencias apagadas en la instancia.
+fn kb_disabled(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<crate::rest::ApiError>()
+        .is_some_and(|a| a.status == 404 && (a.message == "kb_disabled" || a.code.as_deref() == Some("kb_disabled")))
+}
+
+fn suggestions_or_disabled(r: Result<Value>) -> Result<TicketSuggestions> {
+    match r {
+        Ok(v) => Ok(suggestions_from(&v)),
+        Err(e) if kb_disabled(&e) => Ok(TicketSuggestions { disabled: true, ..Default::default() }),
+        Err(e) => Err(e),
+    }
+}
+
+/// `POST /api/plugins/tickets/suggestions`: tickets resueltos parecidos a un texto (el asunto y
+/// el cuerpo de un correo, sin que exista ticket). Solo agentes.
+pub async fn ticket_kb_suggest(
+    sess: &Session,
+    title: &str,
+    description: &str,
+    limit: u32,
+) -> Result<TicketSuggestions> {
+    let title: String = title.chars().take(500).collect();
+    let description: String = description.chars().take(8000).collect();
+    suggestions_or_disabled(
+        sess.post_json(
+            "/api/plugins/tickets/suggestions",
+            &json!({"title": title, "description": description, "limit": limit.clamp(1, 20)}),
+        )
+        .await,
+    )
+}
+
+/// `GET /api/plugins/tickets/<id>/suggestions`: parecidos a un ticket existente.
+pub async fn ticket_suggestions(sess: &Session, id: &str, limit: u32) -> Result<TicketSuggestions> {
+    suggestions_or_disabled(
+        sess.get_json(&format!("/api/plugins/tickets/{}/suggestions?limit={}", urlencode(id), limit.clamp(1, 20)))
+            .await,
+    )
+}
+
+/// `POST /api/plugins/tickets/<id>/suggestions/<origen>/use` con `action: insert`: registra que
+/// se usó la solución (no envía nada; sirve a las estadísticas de la mesa de ayuda).
+pub async fn ticket_suggestion_used(sess: &Session, id: &str, source_id: &str) -> Result<()> {
+    sess.post_json(
+        &format!("/api/plugins/tickets/{}/suggestions/{}/use", urlencode(id), urlencode(source_id)),
+        &json!({"action": "insert"}),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `GET /api/plugins/tickets/response-templates`: respuestas predefinidas activas.
+pub async fn ticket_response_templates(sess: &Session) -> Result<Vec<ResponseTemplate>> {
+    let v = sess.get_json("/api/plugins/tickets/response-templates").await?;
+    Ok(list(&v, "templates", |x| ResponseTemplate {
+        id: id_of(x, "id").unwrap_or_default(),
+        title: s(x, "title"),
+        content: s(x, "content"),
+    })
+    .into_iter()
+    .filter(|t| !t.id.is_empty() && !t.content.trim().is_empty())
+    .collect())
+}
+
+// ---------------------------------------------------------------------------
 // CRM (plugin iur-crm): personas, actividades y correo de la venta
 // ---------------------------------------------------------------------------
 
@@ -1386,5 +1516,36 @@ mod tests {
     fn ids_numericos() {
         assert_eq!(id_of(&json!({"id": 7}), "id").as_deref(), Some("7"));
         assert_eq!(id_of(&json!({"id": ""}), "id"), None);
+    }
+
+    #[test]
+    fn soluciones_sugeridas() {
+        let v = json!({"mode": "lexical", "threshold": 0.2, "suggestions": [
+            {"ticket_id": "t9", "ticket_number": "TK-1001", "title": "No entra al portal", "status": "resolved",
+             "similarity": 0.8123, "resolved_at": "2026-11-02T10:00:00Z", "resolved_by": "Ana",
+             "solution": {"text": "Restablecer la contraseña desde Ajustes.", "comments": [], "workaround": null},
+             "use_count": 4},
+            {"ticket_id": null, "title": "sin id"},
+            {"ticket_id": 7, "ticket_number": "TK-7", "similarity": 3.0, "solution": "texto plano", "use_count": -1}
+        ]});
+        let out = suggestions_from(&v);
+        assert_eq!(out.mode, "lexical");
+        assert_eq!(out.items.len(), 2, "sin id no sirve");
+        assert_eq!(out.items[0].solution, "Restablecer la contraseña desde Ajustes.");
+        assert_eq!(out.items[0].use_count, 4);
+        assert_eq!(out.items[1].ticket_id, "7");
+        assert_eq!(out.items[1].similarity, 1.0, "acotada");
+        assert_eq!(out.items[1].solution, "texto plano");
+        assert_eq!(out.items[1].use_count, 0);
+        assert!(suggestions_from(&Value::Null).items.is_empty());
+    }
+
+    #[test]
+    fn sugerencias_apagadas_no_son_error() {
+        let e: anyhow::Error = crate::rest::ApiError::new(404, None, "kb_disabled").into();
+        let r = suggestions_or_disabled(Err(e)).unwrap();
+        assert!(r.disabled && r.items.is_empty());
+        let e: anyhow::Error = crate::rest::ApiError::new(403, None, "forbidden").into();
+        assert!(suggestions_or_disabled(Err(e)).is_err());
     }
 }
