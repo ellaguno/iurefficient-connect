@@ -88,6 +88,10 @@ IURE_TEST_URL=http://127.0.0.1:8099 IURE_TEST_USER=prueba@ejemplo.com IURE_TEST_
 
 Sin el feature `keyring` (`--no-default-features`) el crate no necesita D-Bus en Linux.
 
+## Apoya este proyecto
+
+☕ Si este proyecto te sirve, puedes apoyarlo: [cómprame un café](https://buymeacoffee.com/ellaguno).
+
 ## Licencia
 
 Apache License 2.0 — ver [LICENSE](LICENSE).
